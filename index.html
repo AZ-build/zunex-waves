@@ -9,6 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="ZUNEX WAVES">
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>ZUNEX WAVES</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -24,6 +25,8 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 .ov{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;background:radial-gradient(ellipse at 50% 40%,rgba(20,10,40,.35),rgba(2,3,10,.9) 75%);z-index:5}
 .ov.hide{display:none}
 .panel{max-width:580px;width:100%;text-align:center}
+@media (max-height:440px){h1{font-size:clamp(34px,7vw,56px)!important}.logo{margin-bottom:2px}}
+.logo{display:block;margin:0 auto 6px;height:clamp(44px,14vh,120px);width:auto;border-radius:22%;box-shadow:0 0 28px rgba(196,91,255,.55)}
 h1{margin:0;font-size:clamp(40px,9vw,76px);line-height:1;font-weight:700;letter-spacing:.04em;color:#e9fbff;text-shadow:0 0 18px #3ee8ff,0 0 42px rgba(196,91,255,.7)}
 h2{margin:0 0 6px;font-size:clamp(28px,6vw,44px);line-height:1.05;color:#ff5ca8;text-shadow:0 0 20px rgba(255,61,154,.8)}
 .sub{margin:10px auto 18px;max-width:460px;font-size:16px;line-height:1.45;color:#b9cde6}
@@ -51,6 +54,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 
 <div id="title" class="ov">
   <div class="panel">
+    <img class="logo" src="icons/logo-256.png" alt="" onerror="this.remove()">
     <h1>ZUNEX WAVES</h1>
     <p class="sub">Research ship <b>Halcyon-9</b> went dark three weeks ago. Something grew in the vents. The <b>Zunex</b> are coming in waves. Hold the light as long as you can.</p>
     <button id="play">Start mission »</button>
