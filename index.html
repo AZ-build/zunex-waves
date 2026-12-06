@@ -1127,10 +1127,247 @@ function syncPool(map,list,make,update){const seen=new Set();for(const o of list
 const BUL=IM(GEO.box,BAS(0xffffff,{transparent:true,blending:THREE.AdditiveBlending,depthWrite:false}),400,false);
 const RINGP=[0,1,2,3,4,5].map(()=>{const m=mesh(GEO.ring,ADD(0xffd9a0,{opacity:0}),0,.05,0,1,1,1);SC.add(m);m.visible=false;return m});
 
+/* ---- ZUNEX v2: sculpted, skinned creatures ----
+   One smooth SkinnedMesh per creature (body, head, jaw, legs, tail, spikes in a single draw call).
+   Geometry is built once per type in a normalized rest pose (body radius = 1) and posed every frame
+   from the gameplay rig (planted feet, tail chain, lunge, jaw). Bones are flat children of the mesh,
+   posed directly in world space. Wet chitin: standard material + env reflections + procedural
+   plate normal map + faint emissive veins in the type's glow colour. */
+const ZX=(()=>{
+ const V=(x,y,z)=>new THREE.Vector3(x,y,z),Y=V(0,1,0);
+ // ---------- textures (plates, seams, veins) ----------
+ const TS=256,hgt=new Float32Array(TS*TS);
+ const rand=(()=>{let s=1337;return()=>(s=(s*16807)%2147483647)/2147483647})();
+ const noise=[];for(let i=0;i<64;i++)noise.push([rand()*TS,rand()*TS,6+rand()*22,rand()*.5]);
+ for(let y=0;y<TS;y++)for(let x=0;x<TS;x++){
+  const u=x/TS,v=y/TS;
+  // plates: rounded bumps between seams that run around (u) and along (v)
+  const pu=(u*2)%1,pv=(v*3+(Math.floor(u*2)%2)*.5)%1;
+  let h=Math.pow(Math.sin(pu*Math.PI),.3)*.55+Math.pow(Math.sin(pv*Math.PI),.4)*.25;
+  for(const[nx,ny,nr,na]of noise){const dx=Math.min(Math.abs(x-nx),TS-Math.abs(x-nx)),dy=Math.min(Math.abs(y-ny),TS-Math.abs(y-ny)),d=Math.hypot(dx,dy);if(d<nr)h+=na*.25*(1-d/nr)*(1-d/nr)}
+  hgt[y*TS+x]=h}
+ const H=(x,y)=>hgt[((y+TS)%TS)*TS+((x+TS)%TS)];
+ const nCv=mkCv(TS,TS),nC=nCv.getContext('2d'),nI=nC.createImageData(TS,TS);
+ const aCv=mkCv(TS,TS),aC=aCv.getContext('2d'),aI=aC.createImageData(TS,TS);
+ for(let y=0;y<TS;y++)for(let x=0;x<TS;x++){const dx=(H(x+1,y)-H(x-1,y))*3.2,dy=(H(x,y+1)-H(x,y-1))*3.2,l=Math.hypot(dx,dy,1),i=(y*TS+x)*4;
+  nI.data[i]=(-dx/l*.5+.5)*255;nI.data[i+1]=(-dy/l*.5+.5)*255;nI.data[i+2]=(1/l*.5+.5)*255;nI.data[i+3]=255;
+  const h=H(x,y),a=Math.max(0,Math.min(1,.35+h*.6));aI.data[i]=aI.data[i+1]=aI.data[i+2]=a*255;aI.data[i+3]=255}
+ nC.putImageData(nI,0,0);aC.putImageData(aI,0,0);
+ // emissive: dim veins + a solid band (v>0.94) that glow parts map into
+ const eCv=mkCv(TS,TS),eC=eCv.getContext('2d');eC.fillStyle='#000';eC.fillRect(0,0,TS,TS);
+ eC.strokeStyle='rgba(255,255,255,.55)';eC.lineCap='round';
+ for(let i=0;i<14;i++){let x=rand()*TS,y=TS*.08+rand()*TS*.9;eC.lineWidth=.8+rand()*1.4;eC.beginPath();eC.moveTo(x,y);for(let j=0;j<10;j++){x+=8+rand()*14;y+=(rand()-.5)*16;y=Math.max(TS*.08,Math.min(TS-2,y));eC.lineTo(x%TS,y)}eC.stroke()}
+ eC.fillStyle='#fff';eC.fillRect(0,0,TS,Math.ceil(TS*.06));
+ const tex=(c,srgb)=>{const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=4;if(srgb)t.encoding=THREE.sRGBEncoding;return t};
+ const NRM=tex(nCv),ALB=tex(aCv,true),EMI=tex(eCv,true);
+ // ---------- small env map so the chitin has wet highlights ----------
+ let ENV=null;try{const es=new THREE.Scene(),bx=new THREE.BoxGeometry(1,1,1);
+  const add=(c,x,y,z,sx,sy,sz)=>{const m=new THREE.Mesh(bx,new THREE.MeshBasicMaterial({color:c,side:THREE.BackSide}));m.position.set(x,y,z);m.scale.set(sx,sy,sz);es.add(m)};
+  add(0x0b0f1c,0,0,0,20,20,20);
+  const pl=(c,x,y,z,sx,sy,sz)=>{const m=new THREE.Mesh(bx,new THREE.MeshBasicMaterial({color:c}));m.position.set(x,y,z);m.scale.set(sx,sy,sz);es.add(m)};
+  pl(0xdff6ff,0,9.5,0,6,.2,6);pl(0x3ee8ff,-9.5,3,0,.2,3,10);pl(0xff6ad8,9.5,2,0,.2,2,8);pl(0x8a94c0,0,4,-9.5,12,1,.2);pl(0xffa04a,0,1,9.5,6,1,.2);
+  const pm=new THREE.PMREMGenerator(R3);ENV=pm.fromScene(es,.02).texture;pm.dispose()}catch(err){ENV=null}
+
+ // ---------- geometry builder ----------
+ function Builder(){this.P=[];this.N=[];this.UV=[];this.C=[];this.SI=[];this.SW=[];this.I=[];}
+ Builder.prototype.vert=function(p,n,u,v,c,w){const i=this.P.length/3;this.P.push(p.x,p.y,p.z);this.N.push(n.x,n.y,n.z);this.UV.push(u,v);this.C.push(c.r,c.g,c.b);
+  const ww=w.slice(0,4);while(ww.length<4)ww.push([0,0]);const s=ww.reduce((a,b)=>a+b[1],0)||1;ww.forEach(b=>{this.SI.push(b[0]);this.SW.push(b[1]/s)});return i};
+ // tube along points; each point: {p,r,w,sy,sz,ridge}. colFn(normal,pt) -> THREE.Color
+ Builder.prototype.tube=function(pts,N,colFn,u0,uS,mat){
+  const n=pts.length,T=[],Nn=[];if(mat)pts=pts.map(q=>Object.assign({},q,{p:q.p.clone().applyMatrix4(mat)}));
+  for(let i=0;i<n;i++){const a=pts[Math.max(0,i-1)].p,b=pts[Math.min(n-1,i+1)].p;T.push(b.clone().sub(a).normalize())}
+  const upH=mat?V(0,1,0).transformDirection(mat):Y.clone();
+  let nn=upH.clone().sub(T[0].clone().multiplyScalar(upH.dot(T[0])));if(nn.lengthSq()<1e-6)nn=V(1,0,0);nn.normalize();
+  for(let i=0;i<n;i++){if(i){nn.sub(T[i].clone().multiplyScalar(nn.dot(T[i])));const want=upH.clone().sub(T[i].clone().multiplyScalar(upH.dot(T[i])));if(want.lengthSq()>1e-4)nn.lerp(want.normalize(),.35);nn.normalize()}Nn.push(nn.clone())}
+  let len=0;const base=this.P.length/3;
+  for(let i=0;i<n;i++){if(i)len+=pts[i].p.distanceTo(pts[i-1].p);const q=pts[i],t=T[i],nr=Nn[i],bn=t.clone().cross(nr).normalize(),sy=q.sy||1,sz=q.sz||1,rg=q.ridge||0;
+   for(let j=0;j<=N;j++){const a=j/N*TAU,ca=Math.cos(a),sa=Math.sin(a),cr=1+rg*Math.pow(Math.max(0,ca),8);
+    const off=nr.clone().multiplyScalar(ca*sy*q.r*cr).add(bn.clone().multiplyScalar(sa*sz*q.r));
+    const no=nr.clone().multiplyScalar(ca/sy).add(bn.clone().multiplyScalar(sa/sz)).normalize();
+    this.vert(q.p.clone().add(off),no,u0+len*uS,j/N*.9,colFn(no,q,ca),q.w)}}
+  for(let i=0;i<n-1;i++)for(let j=0;j<N;j++){const a=base+i*(N+1)+j,b=a+N+1;this.I.push(a,b,a+1,b,b+1,a+1)}
+ };
+ // any three geometry, placed by matrix, rigid to one bone (or weights), solid colour, optional glow uv
+ Builder.prototype.shape=function(g,mat,col,w,glow){const p=g.attributes.position,nm=g.attributes.normal,uv=g.attributes.uv,base=this.P.length/3,nmat=new THREE.Matrix3().getNormalMatrix(mat);
+  for(let i=0;i<p.count;i++){const v=V(p.getX(i),p.getY(i),p.getZ(i)).applyMatrix4(mat),n=V(nm.getX(i),nm.getY(i),nm.getZ(i)).applyMatrix3(nmat).normalize();this.vert(v,n,glow?.5:uv.getX(i)*.5,glow?.975:uv.getY(i)*.85,col,w)}
+  if(g.index)for(let i=0;i<g.index.count;i++)this.I.push(base+g.index.getX(i));else for(let i=0;i<p.count;i++)this.I.push(base+i)};
+ Builder.prototype.geo=function(){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(this.P,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(this.N,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(this.UV,2));g.setAttribute('color',new THREE.Float32BufferAttribute(this.C,3));g.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(this.SI,4));g.setAttribute('skinWeight',new THREE.Float32BufferAttribute(this.SW,4));g.setIndex(this.I);return g};
+
+ // ---------- bone frames ----------
+ const _x=V(),_y=V(),_z=V(),_mb=new THREE.Matrix4();
+ function segFrame(A,B,up,q){_x.subVectors(B,A).normalize();_z.crossVectors(_x,up);if(_z.lengthSq()<1e-6)_z.crossVectors(_x,V(1,0,0));_z.normalize();_y.crossVectors(_z,_x);_mb.makeBasis(_x,_y,_z);q.setFromRotationMatrix(_mb);return q}
+ const restM=(pos,q)=>new THREE.Matrix4().compose(pos,q,V(1,1,1));
+
+ // ---------- leg solver shared by rest pose and runtime ----------
+ const _d=V(),_pl=V(),_vv=V();
+ function poseLeg(hip,toe,l1,l2,foot,cx,cz,fc,fs,front,knee,ankle){
+  _d.set(toe.x-hip.x,0,toe.z-hip.z);if(_d.lengthSq()<1e-8)_d.set(fc,0,fs);_d.normalize();
+  ankle.copy(toe).addScaledVector(_d,-foot*.5);ankle.y+=foot*.9;
+  _vv.subVectors(ankle,hip);let d=_vv.length();const mx=l1+l2-1e-3;if(d>mx){_vv.multiplyScalar(mx/d);d=mx;ankle.copy(hip).add(_vv)}if(d<1e-4)d=1e-4;_vv.normalize();
+  const a=(l1*l1+d*d-l2*l2)/(2*d),hh=Math.sqrt(Math.max(0,l1*l1-a*a));
+  _pl.set(hip.x-cx,0,hip.z-cz);if(_pl.lengthSq()>1e-8)_pl.normalize();_pl.multiplyScalar(.35);const fd=front?-1:1;_pl.x+=fc*fd;_pl.z+=fs*fd;_pl.y=.45;_pl.addScaledVector(_vv,-_pl.dot(_vv)).normalize();
+  knee.copy(hip).addScaledVector(_vv,a).addScaledVector(_pl,hh);return _pl}
+
+ // ---------- per-type build ----------
+ const TYPES={
+  crawler:{bt:1,lt:1,hb:.8,neck:1,head:1.15},
+  skitter:{bt:.78,lt:.72,hb:.78,neck:1.1,head:1.05},
+  spitter:{bt:1.05,lt:.95,hb:.8,neck:.9,head:1.15,sac:1},
+  brute:{bt:1.35,lt:1.45,hb:.95,neck:.7,head:1.15,pust:1,big:1},
+  matriarch:{bt:1.25,lt:1.15,hb:.95,neck:.9,head:1.25,crown:1,pust:1},
+ };
+ const BUILT={},NARROW=.62;
+ function build(type){
+  const et=ET[type],tp=TYPES[type],r=1,big=type==='brute',six=et.legs===6,bt=tp.bt,lt=tp.lt,hbN=tp.hb,n=et.tail;
+  const cc=crCols({type,C:{chit:et.chit,chitL:shade(et.chit,1.9)},col:et.col});
+  const dark=cc.dark.clone(),body=cc.body.clone(),pale=body.clone().lerp(new THREE.Color('#a48cc8'),.22),bone=new THREE.Color('#e6dccf'),glowC=new THREE.Color('#1a0d22');
+  const chitCol=(no,q,ca)=>{const top=Math.max(0,no.y);const c=pale.clone().lerp(dark,Math.min(1,.25+top*.95));return q.mem?c.lerp(pale,.5):c};
+  const legCol=(no,q,ca)=>{const top=Math.max(0,no.y);return body.clone().lerp(dark,.35+top*.5).lerp(pale,q.mem?.4:0)};
+  const bones=[],rest=[],info={};
+  const addSeg=(name,A,B,up)=>{const q=segFrame(A,B,up||Y,new THREE.Quaternion());const i=bones.length;bones.push(name);rest.push({A:A.clone(),B:B.clone(),q,L:A.distanceTo(B),M:restM(A,q)});info[name]=i;return i};
+  const addRig=(name,P,q)=>{const i=bones.length;bones.push(name);rest.push({A:P.clone(),q:q.clone(),M:restM(P,q),rigid:1});info[name]=i;return i};
+  // spine rest points
+  const TB=V(-.9,hbN*.95,0),W=V(-.1,hbN+.1,0),C=V(.45,hbN+.18,0),HX=.95,HB=V(HX-.35*tp.neck,hbN+.2,0);
+  const tail=[];for(let i=0;i<n;i++)tail.push(V(-(.9+i*.42),Math.max(.12,hbN*.95*Math.pow(1-i/n,1.1)+.13),0));
+  const tb=[];for(let i=n-1;i>=1;i--)tb.push(addSeg('t'+i,tail[i],tail[i-1]));// tip->base order
+  const bA=addSeg('abd',TB,W),bC=addSeg('chest',W,C),bN=addSeg('neck',C,HB);
+  const hq=new THREE.Quaternion(),bH=addRig('head',HB,hq);
+  const JH=V(.05,-.07,0).multiplyScalar(tp.head).add(HB),bJ=addRig('jaw',JH,hq);
+  const B=new Builder();
+  // --- spine tube: tail tip -> abdomen -> chest -> neck (into head)
+  const segs=[...tb.map(i=>({b:i,kind:'tail'})),{b:bA,kind:'abd'},{b:bC,kind:'chest'},{b:bN,kind:'neck'}];
+  const pts=[];const nT=segs.length;
+  segs.forEach((s,si)=>{const R0=rest[s.b],steps=s.kind==='tail'?4:s.kind==='neck'?6:9;
+   for(let k=(si?1:0);k<=steps;k++){const t=k/steps,p=R0.A.clone().lerp(R0.B,t);let rad,sy=1,sz=1,ridge=0,mem=0;
+    if(s.kind==='tail'){const gi=si+t,f=gi/(nT-3);rad=(.035+.17*Math.pow(f,1.3))*(.93+.07*Math.sin(t*Math.PI))*bt;if(si===0&&k===0)rad=.01;ridge=.4;sy=.85;mem=t<.08||t>.92?1:0}
+    else if(s.kind==='abd'){rad=(.2+.22*Math.pow(t,.75))*(1-.035*Math.abs(Math.cos(t*Math.PI*3)))*bt;sy=.85;sz=1.02;ridge=.3}
+    else if(s.kind==='chest'){rad=(t<.35?.42+.06*Math.sin(t/.35*Math.PI/2):.48-.25*Math.pow((t-.35)/.65,1.3))*bt;sy=.95;sz=1;ridge=.4}
+    else{rad=(.23-.08*t)*bt*(1-.06*Math.abs(Math.cos(t*Math.PI*3)));sy=1.05;sz=.85;ridge=.35}
+    const w=[[s.b,1]];if(t<.3&&si>0){const f=.5*(1-t/.3);w[0][1]-=f;w.push([segs[si-1].b,f])}if(t>.7&&si<nT-1){const f=.5*((t-.7)/.3);w[0][1]-=f;w.push([segs[si+1].b,f])}
+    pts.push({p,r:rad,sy,sz,ridge,w,mem})}});
+  // run the neck a little into the skull
+  {const R0=rest[bN];const p=R0.B.clone().add(V(.08,.02,0));pts.push({p,r:.12*bt,sy:1,sz:.8,w:[[bH,1]]});pts.push({p:p.clone().add(V(.05,0,0)),r:.01,w:[[bH,1]]})}
+  B.tube(pts,12,chitCol,0,.7);
+  // --- head: long swept skull, ridged crest, slit eyes
+  const hs=tp.head,HM=new THREE.Matrix4().compose(HB,hq,V(hs,hs,hs));
+  const sk=[[.8,-.04,.012],[.74,-.03,.06],[.6,0,.11],[.42,.03,.15],[.2,.08,.19],[-.02,.15,.215],[-.22,.24,.2],[-.4,.32,.15],[-.55,.38,.08],[-.63,.41,.01]];
+  B.tube(sk.map(([x,y,rr])=>({p:V(x,y,0),r:rr,sy:.82,sz:.92,ridge:.28,w:[[bH,1]]})),12,chitCol,0,1.6,HM);
+  // cheek plates
+  for(const sd of[-1,1]){const m=new THREE.Matrix4().compose(V(.28,-.01,sd*.11),new THREE.Quaternion().setFromEuler(new THREE.Euler(sd*.25,0,-.12)),V(.24,.07,.07));B.shape(new THREE.SphereGeometry(1,6,4),HM.clone().multiply(m),dark,[[bH,1]])}
+  // eyes (emissive slits)
+  for(const sd of[-1,1]){const m=new THREE.Matrix4().compose(V(.46,.06,sd*.105),new THREE.Quaternion().setFromEuler(new THREE.Euler(0,sd*.35,-.1)),V(.075,.022,.03));B.shape(new THREE.SphereGeometry(1,6,4),HM.clone().multiply(m),glowC,[[bH,1]],1)}
+  // upper teeth
+  for(const sd of[-1,1])for(let i=0;i<4;i++){const m=new THREE.Matrix4().compose(V(.66-i*.09,-.05,sd*(.035+i*.018)),new THREE.Quaternion().setFromEuler(new THREE.Euler(0,0,Math.PI)),V(.014,.06,.014));B.shape(new THREE.ConeGeometry(1,1,5),HM.clone().multiply(m),bone,[[bH,1]])}
+  if(tp.crown)for(let i=0;i<5;i++){const m=new THREE.Matrix4().compose(V(-.35-Math.abs(i-2)*.05,.3,(i-2)*.08),new THREE.Quaternion().setFromEuler(new THREE.Euler((i-2)*.35,0,.95)),V(.04,.42,.04));B.shape(new THREE.ConeGeometry(1,1,6),HM.clone().multiply(m),cc.spike,[[bH,1]])}
+  // --- jaw
+  const JM=new THREE.Matrix4().compose(JH,hq,V(hs,hs,hs));
+  B.tube([[-.04,0,.05],[.12,-.01,.085],[.32,-.02,.07],[.5,-.025,.045],[.6,-.02,.01]].map(([x,y,rr])=>({p:V(x,y,0),r:rr,sy:.55,sz:.85,w:[[bJ,1]]})),12,(no,q)=>no.y>.3?new THREE.Color('#5a1238'):dark,0,1.4,JM);
+  for(const sd of[-1,1])for(let i=0;i<3;i++){const m=new THREE.Matrix4().compose(V(.5-i*.1,.025,sd*(.03+i*.014)),new THREE.Quaternion(),V(.012,.05,.012));B.shape(new THREE.ConeGeometry(1,1,5),JM.clone().multiply(m),bone,[[bJ,1]])}
+  // --- back spines + glow nodules
+  const spineAt=(bi,t,len,lean,side)=>{const R0=rest[bi],p=R0.A.clone().lerp(R0.B,t);const m=new THREE.Matrix4().compose(p.add(V(0,.3*bt,side*.06)),new THREE.Quaternion().setFromEuler(new THREE.Euler(side*.4,0,lean)),V(.055*bt,len,.055*bt));m.multiply(new THREE.Matrix4().makeTranslation(0,.5,0));B.shape(new THREE.ConeGeometry(1,1,6),m,cc.spike,[[bi,1]])};
+  spineAt(bC,.25,.42*bt,.65,0);spineAt(bC,.65,.36*bt,.55,0);spineAt(bA,.55,.34*bt,.8,0);if(big){spineAt(bA,.2,.3*bt,.9,0);spineAt(bC,.45,.32*bt,.4,-1);spineAt(bC,.45,.32*bt,.4,1)}
+  const nod=(bi,t,side,s,yy)=>{const R0=rest[bi],p=R0.A.clone().lerp(R0.B,t).add(V(0,yy,side));B.shape(new THREE.SphereGeometry(1,7,5),new THREE.Matrix4().compose(p,new THREE.Quaternion(),V(s,s*.8,s)),glowC,[[bi,1]],1)};
+  nod(bA,.45,.13*bt,.045*bt,.27*bt);nod(bA,.75,-.14*bt,.045*bt,.31*bt);nod(bC,.3,.16*bt,.04*bt,.36*bt);
+  if(tp.pust)[[bA,.3,.2],[bA,.3,-.2],[bA,.65,0],[bC,.5,.25],[bC,.5,-.25],[bA,.1,0]].forEach(([bi,t,sd])=>nod(bi,t,sd*bt,.065*bt,.29*bt));
+  // spitter: throat acid sac on its own bone so it can swell
+  let bS=-1;if(tp.sac){const R0=rest[bN],P=R0.A.clone().lerp(R0.B,.55).add(V(.05,-.12,0));bS=addRig('sac',P,new THREE.Quaternion());B.shape(new THREE.SphereGeometry(1,10,7),new THREE.Matrix4().compose(P,new THREE.Quaternion(),V(.2,.17,.18)),glowC,[[bS,1]],1)}
+  // tail barb: a curved blade past the last segment
+  {const R0=rest[tb[0]];const tip=R0.A,dir=R0.A.clone().sub(R0.B).normalize();const q=new THREE.Quaternion().setFromUnitVectors(Y,dir);
+   const m=new THREE.Matrix4().compose(tip.clone().addScaledVector(dir,.17),q,V(.07*bt,.38*bt,.025*bt));B.shape(new THREE.ConeGeometry(1,1,4),m,glowC,[[tb[0],1]],1);
+   const m2=new THREE.Matrix4().compose(tip.clone().addScaledVector(dir,.02),q,V(.06*bt,.08*bt,.06*bt));B.shape(new THREE.SphereGeometry(1,8,6),m2,dark,[[tb[0],1]])}
+  // --- legs
+  const hips=six?[.42,0,-.42]:[.4,-.36],legs=[];
+  const l1=(big?.85:.72)*.95*(type==='skitter'?1.08:1),l2=(big?.85:.74)*.95*(type==='skitter'?1.08:1),foot=l2*.3,l2b=l2*.8;
+  hips.forEach((hx,i)=>[-1,1].forEach(sd=>{const front=i===0;
+   const hip=V(hx,hbN-.02,sd*(big?.5:.4)*.7),toe=V(hx+(front?.5:-.2),0,sd*(front?.98:1.05)*NARROW),knee=V(),ankle=V();
+   const pole=poseLeg(hip,toe,l1,l2b,foot,0,0,1,0,front,knee,ankle).clone();
+   const bT=addSeg('th',hip,knee,pole),bSh=addSeg('sh',knee,ankle,pole),bF=addSeg('ft',ankle,toe,Y);
+   legs.push({bT,bSh,bF,front,sd});
+   const lp=[];const push=(p,rr,w,mem)=>lp.push({p,r:rr*lt,w,sy:1,sz:.9,mem});
+   for(let k=0;k<=6;k++){const t=k/6,p=hip.clone().lerp(knee,t);const w=[[bT,1]];if(t>.7){const f=.5*(t-.7)/.3;w[0][1]-=f;w.push([bSh,f])}push(p,(.15+.08*Math.sin(Math.min(1,t*1.2)*Math.PI*.9))*(k===0?.7:1)-.05*t,w,t>.9)}
+   for(let k=1;k<=5;k++){const t=k/5,p=knee.clone().lerp(ankle,t);const w=[[bSh,1]];if(t<.3){const f=.5*(1-t/.3);w[0][1]-=f;w.push([bT,f])}if(t>.7){const f=.5*(t-.7)/.3;w[0][1]-=f;w.push([bF,f])}push(p,(.1-.035*t)+(k===1?.025:0),w,k===1)}
+   for(let k=1;k<=4;k++){const t=k/4,p=ankle.clone().lerp(toe,t);const w=[[bF,1]];if(t<.3){const f=.5*(1-t/.3);w[0][1]-=f;w.push([bSh,f])}push(p,k===4?.012:(.065-.035*t),w,0)}
+   B.tube(lp,8,legCol,0,1.5);
+   // knee spike pointing up/back, toe claws
+   {const R0=rest[bSh],dirK=knee.clone().sub(ankle).normalize().add(V(-.5,0,0)).normalize(),q=new THREE.Quaternion().setFromUnitVectors(Y,dirK);
+    B.shape(new THREE.ConeGeometry(1,1,6),new THREE.Matrix4().compose(knee.clone().addScaledVector(dirK,.12*lt),q,V(.04*lt,.24*lt,.04*lt)),cc.spike,[[bSh,1]])}
+   {const dirF=toe.clone().sub(ankle).normalize();for(const a of[-.45,0,.45]){const dd=dirF.clone().applyAxisAngle(Y,a).add(V(0,-.35,0)).normalize(),q=new THREE.Quaternion().setFromUnitVectors(Y,dd);
+     B.shape(new THREE.ConeGeometry(1,1,5),new THREE.Matrix4().compose(toe.clone().addScaledVector(dd,.05),q,V(.022*lt,.12*lt,.022*lt)),bone,[[bF,1]])}}
+  }));
+  const geo=B.geo();geo.computeBoundingSphere();
+  const mat=new THREE.MeshStandardMaterial({vertexColors:true,map:ALB,normalMap:NRM,normalScale:new THREE.Vector2(.9,.9),roughness:.3,metalness:.12,emissive:new THREE.Color(et.col),emissiveMap:EMI,emissiveIntensity:1,envMap:ENV,envMapIntensity:1.15});
+  return BUILT[type]={geo,mat,rest,info,legs,tb,bA,bC,bN,bH,bJ,bS,n,tp,hbN}}
+ function mixHex(a,b,t){return '#'+new THREE.Color(a).lerp(new THREE.Color(b),t).getHexString()}
+
+ // ---------- pool ----------
+ const POOL={},LIVE=new Map();let frameId=0;
+ function make(type){const D=BUILT[type]||build(type);const bones=D.rest.map(()=>new THREE.Bone());const inv=D.rest.map(R=>R.M.clone().invert());
+  const m=new THREE.SkinnedMesh(D.geo,D.mat.clone());bones.forEach(b=>m.add(b));m.bind(new THREE.Skeleton(bones,inv),new THREE.Matrix4());m.frustumCulled=false;m.castShadow=true;m.receiveShadow=false;m.userData={type,D,bones};SC.add(m);return m}
+ function get(e){let m=LIVE.get(e);if(m&&m.userData.type!==e.type){release(e,m);m=null}if(!m){const p=POOL[e.type]||(POOL[e.type]=[]);m=p.pop()||make(e.type);LIVE.set(e,m)}m.visible=true;m.userData.f=frameId;return m}
+ function release(e,m){LIVE.delete(e);m.visible=false;(POOL[m.userData.type]||(POOL[m.userData.type]=[])).push(m)}
+ function begin(){frameId++}
+ function end(){for(const[e,m]of LIVE)if(m.userData.f!==frameId)release(e,m)}
+ function clear(){for(const[e,m]of LIVE)release(e,m)}
+
+ // ---------- per-frame pose ----------
+ const A=V(),Bv=V(),UPr=V(),hip=V(),toe=V(),knee=V(),ankle=V(),P=V(),q=new THREE.Quaternion(),q2=new THREE.Quaternion(),eu=new THREE.Euler(),sc3=V();
+ const TB=V(),Wp=V(),Cp=V(),HBp=V(),tailW=[];
+ function setSeg(b,R,a,bb,up,k){segFrame(a,bb,up,b.quaternion);b.position.copy(a);b.scale.set(a.distanceTo(bb)/R.L,k,k)}
+ function setRig(b,p,qq,k){b.position.copy(p);b.quaternion.copy(qq);b.scale.set(k,k,k)}
+ function draw(e,kk,t){
+  const m=get(e),D=m.userData.D,bones=m.userData.bones,tp=D.tp,dead=kk<1;
+  const sc=e.spawn>0&&!dead?Math.max(.15,1-e.spawn/.6):1,big0=e.type==='brute'||e.type==='matriarch',CR=big0?1.2:CRS,rp=e.r*sc*CR,k=rp*U;
+  const sink=dead?(1-kk)*.25:(e.spawn>0?(1-sc)*.35:0),hb=k*D.hbN-sink,fc=Math.cos(e.face),fs=Math.sin(e.face),roll=dead?e.flip*(1-kk)*1.6:0;
+  const br=Math.sin(e.anim*.45)*.03;
+  // up vector with death roll (around forward axis)
+  UPr.set(-fs*Math.sin(roll),Math.cos(roll),fc*Math.sin(roll));
+  const L=(lx,y,ly,out)=>out.set((e.x+(lx*fc-ly*fs)*rp)*U,y,(e.y+(lx*fs+ly*fc)*rp)*U);
+  const ex=e.x*U,ez=e.y*U,S2=(px,py,y,out)=>out.set(ex+(px*U-ex)*CR*sc,y,ez+(py*U-ez)*CR*sc);
+  const lunge=e.lunge||0,jaw=e.jaw||0;
+  L(-.9,hb*.95+k*.0,0,TB);L(-.1,hb+k*(.1+br),0,Wp);L(.45+lunge*.12,hb+k*(.18+br*.5),0,Cp);
+  const hx=.95+lunge*.38;L(hx-.35*tp.neck,hb+k*(.2-lunge*.08),0,HBp);
+  const R=D.rest;
+  // tail chain (world points from the rig)
+  const tpp=e.tailP,n=D.n;while(tailW.length<n)tailW.push(V());
+  for(let i=0;i<n;i++){const y=i===0?TB.y:Math.max(.05,(hb*.95)*Math.pow(1-i/n,1.1)+.06+Math.sin(e.anim*.35-i*.6)*.03-sink*.5);if(i===0)tailW[0].copy(TB);else S2(tpp[i].x,tpp[i].y,y,tailW[i])}
+  for(let j=0;j<D.tb.length;j++){const i=n-1-j,bi=D.tb[j];setSeg(bones[bi],R[bi],tailW[i],tailW[i-1],UPr,k)}
+  setSeg(bones[D.bA],R[D.bA],TB,Wp,UPr,k*(1+br*.6));setSeg(bones[D.bC],R[D.bC],Wp,Cp,UPr,k*(1+br));setSeg(bones[D.bN],R[D.bN],Cp,HBp,UPr,k);
+  // head: yaw to face, slight pitch down on lunge, death roll
+  eu.set(roll,-e.face,-.05-lunge*.22,'YZX');q.setFromEuler(eu);
+  setRig(bones[D.bH],HBp,q,k);
+  // jaw hinge in head space
+  P.set(.05,-.07,0).multiplyScalar(k*tp.head).applyQuaternion(q).add(HBp);q2.setFromAxisAngle(_z.set(0,0,1),-jaw*.75-(dead?.4*(1-kk):0));setRig(bones[D.bJ],P,q.clone().multiply(q2),k);
+  if(D.bS>=0){const sw=.85+.15*Math.sin(e.anim)+(e.sac||0)*.45;P.copy(Cp).lerp(HBp,.55);P.x+=.05*k*fc;P.z+=.05*k*fs;P.y-=.12*k;
+   q2.setFromAxisAngle(Y,-e.face);setRig(bones[D.bS],P,q2,k*sw);
+  }
+  // legs
+  const lg=e.legsA;
+  D.legs.forEach((Lb,i)=>{const Lr=lg[i];if(!Lr)return;
+   const hxp=Lr.hx*sc*CR,hyp=Lr.hy*sc*CR*.7;hip.set((e.x+hxp*fc-hyp*fs)*U,hb-k*.02,(e.y+hxp*fs+hyp*fc)*U);
+   let fy=.0;S2(Lr.fx,Lr.fy,0,toe);{const dx=toe.x-ex,dz=toe.z-ez,fw=dx*fc+dz*fs,la=(-dx*fs+dz*fc)*NARROW;toe.x=ex+fw*fc-la*fs;toe.z=ez+fw*fs+la*fc}if(dead){const c=1-kk;toe.x+=(ex-toe.x)*c*.6;toe.z+=(ez-toe.z)*c*.6;fy=c*.12}else if(Lr.t<1)fy+=Math.sin(Lr.t*Math.PI)*k*.4;toe.y=fy;
+   const big=e.type==='brute',sk=e.type==='skitter'?1.08:1,l1=(big?.85:.72)*.95*sk*k,l2=(big?.85:.74)*.95*sk*k,foot=l2*.3;
+   const pole=poseLeg(hip,toe,l1,l2*.8,foot,ex,ez,fc,fs,Lb.front,knee,ankle);
+   setSeg(bones[Lb.bT],R[Lb.bT],hip,knee,pole,k);setSeg(bones[Lb.bSh],R[Lb.bSh],knee,ankle,pole,k);setSeg(bones[Lb.bF],R[Lb.bF],ankle,toe,Y,k)});
+  // material state
+  const M=m.material,fl=!dead&&e.flash>0,pul=.75+.25*Math.sin(e.anim*.5);
+  if(fl){M.color.setRGB(2.6,2.6,2.6);M.emissiveIntensity=2.2}else{const d=dead?.35+.4*kk:1;M.color.setRGB(d,d,d);M.emissiveIntensity=dead?.3*kk:.6+.35*pul+(e.pst===1?.6:0)}
+  m.castShadow=!dead;
+  // glows (additive points) for eyes, tail barb, sac
+  if(!dead){const hs=k*tp.head;for(const sd of[-1,1]){P.set(.46,.06,sd*.105).multiplyScalar(hs).applyQuaternion(q).add(HBp);gp(P.x*T,P.z*T,P.y,.22,e.col,.8)}
+   const a=tailW[n-1];gp(a.x*T,a.z*T,a.y+.05,k*1.3,e.col,.45);
+   P.copy(Wp).lerp(TB,.4);gp(P.x*T,P.z*T,P.y+k*.3,k*1.1,e.col,.35*pul);
+   if(e.type==='spitter'){const nb=bones[D.bN];gp(nb.position.x*T,nb.position.z*T,hb,k*2,e.col,.45)}
+   if(tp.pust){P.copy(Wp).lerp(TB,.5);gp(P.x*T,P.z*T,P.y+k*.35,k*1.8,e.type==='brute'?'#ff9a3d':'#ff7ad0',.45*pul)}
+   if(e.pst===1)gp(e.x,e.y,.05,k*5,e.col,.5)}
+ }
+ return {draw,begin,end,clear,build,BUILT,LIVE};
+})();
+window.__ZX=ZX;
+
 /* ---- frame ---- */
 const FIXL=[0,1,2,3].map(()=>{const l=new THREE.PointLight(0xffffff,0,6,1.5);SC.add(l);return l});
 function setupFixed(){FIXL.forEach((l,i)=>{const f=FIXED[i];l.userData.f=f||null;if(!f){l.intensity=0;return}l.position.set(f[0],f[1],f[2]);l.color.set(f[3]);l.distance=f[5]})}
-function on3DNewGame(){FIXED.length=0;buildWorld3D();setupFixed();buildPlayer3D();clearDecals();for(const m of PKM.values())disp(m);PKM.clear();for(const m of MNM.values())disp(m);MNM.clear();lastZones=''}
+function on3DNewGame(){ZX.clear();FIXED.length=0;buildWorld3D();setupFixed();buildPlayer3D();clearDecals();for(const m of PKM.values())disp(m);PKM.clear();for(const m of MNM.values())disp(m);MNM.clear();lastZones=''}
 let lastZones="";let CAMD=11.2;window.__setCamd=v=>{CAMD=v};
 function w3s(x,y,h){_v.set(x*U,h,y*U).project(CAM);return[(_v.x+1)/2*W,(1-_v.y)/2*H,_v.z]}
 function groundAt(sx,sy){_v.set(sx/W*2-1,-(sy/H)*2+1,.5).unproject(CAM).sub(CAM.position).normalize();const k=(.5-CAM.position.y)/_v.y;return[(CAM.position.x+_v.x*k)*T,(CAM.position.z+_v.z*k)*T]}
@@ -1140,6 +1377,7 @@ function render(now){
  const t=now/1000;
  if(mode==='title'){cam.x=21*T+Math.cos(t*.09)*8*T;cam.y=14*T+Math.sin(t*.09)*5*T}
  else{const tx=P.x+Math.cos(P.ang)*30,ty=P.y+Math.sin(P.ang)*30,k=1-Math.exp(-(now-(render.last||now))/1000*11);cam.x+=(tx-cam.x)*k;cam.y+=(ty-cam.y)*k}
+ if(window.__camT){cam.x=__camT.x;cam.y=__camT.y}
  perfTick(now);render.last=now;
  const zs=zoneOn.join()+(mode==='title');if(zs!==lastZones){lastZones=zs;bakeFloor();refreshTrims()}
  const tr=S.trauma*S.trauma,sx=(Math.random()*2-1)*tr*.3,sy=(Math.random()*2-1)*tr*.3,cx=cam.x*U,cz=cam.y*U;
@@ -1174,8 +1412,8 @@ function render(now){
  imBegin(BUL);for(const b of B){const a=Math.atan2(b.vy,b.vx),len=b.rail?1:.38;_e.set(0,-a,0,'YXZ');_q.setFromEuler(_e);_v2.set((b.x-Math.cos(a)*len*T*.5)*U,.55,(b.y-Math.sin(a)*len*T*.5)*U);_s.set(len,.05,.05);_m4.compose(_v2,_q,_s);imPut(BUL,b.col);gp(b.x,b.y,.55,b.rail?.9:.55,b.col,.75)}imEnd(BUL);
  // creatures
  [CR_ELL,CR_SEG,CR_CONE,CR_GLOW].forEach(imBegin);
- for(const c of CORPSES)if(near3(c.x,c.y,1))drawCreature3D(c,c.dk,t);
- for(const e of E)if(near3(e.x,e.y,1))drawCreature3D(e,1,t);
+ ZX.begin();for(const c of CORPSES)if(near3(c.x,c.y,1))ZX.draw(c,c.dk,t);
+ for(const e of E)if(near3(e.x,e.y,1))ZX.draw(e,1,t);ZX.end();
  for(const g of EB){_q.identity();_v2.set(g.x*U,.45,g.y*U);_s.setScalar(g.r*U);_m4.compose(_v2,_q,_s);imPut(CR_GLOW,rgb('#c8ff3d'));gp(g.x,g.y,.45,.8,'#c8ff3d',.7)}
  [CR_ELL,CR_SEG,CR_CONE,CR_GLOW].forEach(imEnd);
  updatePlayer3D(t);
