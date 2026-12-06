@@ -605,7 +605,7 @@ function updRig(e,dt,vx,vy){
  for(const L of e.legsA){
   const d=toW(e,L.rx,L.ry),dx=d[0]+vx*.13,dy=d[1]+vy*.13;
   if(L.t<1){L.t=Math.min(1,L.t+dt/dur);const k=L.t*L.t*(3-2*L.t);L.fx=L.sx+(L.tx-L.sx)*k;L.fy=L.sy+(L.ty-L.sy)*k;
-   if(L.t>=1&&heavy){burst(L.fx,L.fy,'#6b5a80',3,60,.4,3,'dust');if(Math.hypot(e.x-P.x,e.y-P.y)<380)shake(.025)}}
+   if(L.t>=1&&heavy){burst(L.fx,L.fy,'#6b5a80',3,60,.4,3,'dust');if(Math.hypot(e.x-P.x,e.y-P.y)<380)shake(.012)}}
   else if(Math.hypot(dx-L.fx,dy-L.fy)>stride&&!busy[1-L.grp]){L.sx=L.fx;L.sy=L.fy;L.tx=dx;L.ty=dy;L.t=0;busy[L.grp]=1}
   if(Math.hypot(d[0]-L.fx,d[1]-L.fy)>r*2.4){L.fx=L.sx=L.tx=d[0];L.fy=L.sy=L.ty=d[1];L.t=1}
  }
@@ -641,7 +641,7 @@ function killEnemy(e,quiet){
  const big=e.type==='brute'||e.type==='matriarch';
  burst(e.x,e.y,e.col,big?40:18,big?380:260,big?.9:.6,big?5:3.5,'blob');burst(e.x,e.y,'#ffffff',6,200,.25,2);
  splat(e.x,e.y,e.col,big?16:7,e.r*1.3);splat(e.x,e.y,'#1a0826',big?10:5,e.r);
- shake(big?.5:.12);if(big){S.stop=.07;sfx('big');buzz(60)}else if(!quiet)sfx('kill');
+ shake(big?.4:.035);if(big){S.stop=.07;sfx('big');buzz(60)}else if(!quiet)sfx('kill');
  LT.push({x:e.x,y:e.y,r:e.r*8,a:.9,col:e.col,life:.25,max:.25});
  e.dk=1;e.flip=rnd(-.6,.6);CORPSES.push(e);if(CORPSES.length>40)CORPSES.shift();
  if(!quiet)dropLoot(e);
@@ -664,8 +664,8 @@ function fire(){
  g.mag--;P.cool=1/st.rate;
  const dm=st.dmg*P.dmgMul*(S.pw.over>0?2:1),tipX=P.x+Math.cos(P.ang)*(st.len+10),tipY=P.y+Math.sin(P.ang)*(st.len+10);
  for(let i=0;i<st.pellets;i++){const a=P.ang+rnd(-st.spread,st.spread),sp=st.speed*rnd(.92,1.05);
-  B.push({x:P.x+Math.cos(P.ang)*12,y:P.y+Math.sin(P.ang)*12,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,dmg:dm,life:.85,pierce:st.pierce||0,hit:st.pierce?new Set():null,col:S.pw.over>0?'#ff6a5a':st.col,rail:g.id==='rail'})}
- S.flash=.06;P.recoil=1;shake(st.kick);
+  B.push({x:P.x,y:P.y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,dmg:dm,life:.85,pierce:st.pierce||0,hit:st.pierce?new Set():null,col:S.pw.over>0?'#ff6a5a':st.col,rail:g.id==='rail'})}
+ S.flash=.06;P.recoil=1;shake(st.kick*.25);
  PT.push({x:P.x,y:P.y,vx:Math.cos(P.ang+1.6)*rnd(60,120),vy:Math.sin(P.ang+1.6)*rnd(60,120),life:.5,max:.5,size:2,col:'#ffd27a',kind:'shell'});
  LT.push({x:tipX,y:tipY,r:g.id==='rail'?300:200,a:.9,col:st.col,life:.06,max:.06});
  sfx('shot',g.id);
@@ -765,7 +765,7 @@ function update(dt){
   const sp2=Math.floor(P.step/Math.PI);if(sp2!==P.lastStep){P.lastStep=sp2;if(mm>.3)burst(P.x-Math.cos(P.mdir)*8,P.y-Math.sin(P.mdir)*8,'#9fb4d0',2,30,.4,2.5,'dust')}}
  if(pw.stim>0&&mm>.2){S.ghostT-=dt;if(S.ghostT<=0){S.ghostT=.035;PT.push({x:P.x,y:P.y,vx:0,vy:0,life:.28,max:.28,size:14,col:'#3ee8ff',kind:'ghost'})}}
  let firing=false;const rv=stickVec(Rs);
- if(touchMode){if(Rs.id!==null&&rv.m>.2){P.ang=Math.atan2(rv.y/TILT,rv.x);firing=rv.m>.25;if(SET.aim){let best=null,bs=.24;for(const e of E){if(e.dead||e.spawn>0)continue;const dx=e.x-P.x,dy=e.y-P.y,d=Math.hypot(dx,dy);if(d>620)continue;const ad=Math.abs(angDiff(P.ang,Math.atan2(dy,dx))),sc=ad+d/620*.08;if(ad<.24&&sc<bs){bs=sc;best=e}}if(best)P.ang=Math.atan2(best.y-P.y,best.x-P.x)}}else if(mm>.3){P.ang+=angDiff(P.ang,Math.atan2(my,mx))*Math.min(1,dt*25)}}
+ if(touchMode){if(Rs.id!==null&&rv.m>.2){P.ang=Math.atan2(rv.y/TILT,rv.x);firing=rv.m>.25;if(SET.aim){let best=null,bs=.24;for(const e of E){if(e.dead||e.spawn>0)continue;const dx=e.x-P.x,dy=e.y-P.y,d=Math.hypot(dx,dy);if(d>620)continue;const ad=Math.abs(angDiff(P.ang,Math.atan2(dy,dx))),sc=ad+d/620*.08;if(ad<.24&&sc<bs){bs=sc;best=e}}if(best)P.ang+=angDiff(P.ang,Math.atan2(best.y-P.y,best.x-P.x))*Math.min(1,dt*18)}}else if(mm>.3){P.ang+=angDiff(P.ang,Math.atan2(my,mx))*Math.min(1,dt*25)}}
  else{const g=groundAt(mouse.x,mouse.y);P.ang=Math.atan2(g[1]-P.y,g[0]-P.x);firing=mouse.down}
  if(touchMode&&firing){let bt=null,ba=.28;for(const e of E){if(e.dead||e.spawn>0)continue;const d=Math.hypot(e.x-P.x,e.y-P.y);if(d>520)continue;const a=Math.abs(angDiff(P.ang,Math.atan2(e.y-P.y,e.x-P.x)));if(a<ba&&los(P.x,P.y,e.x,e.y)){ba=a;bt=e}}if(bt)P.ang+=angDiff(P.ang,Math.atan2(bt.y-P.y,bt.x-P.x))*.6}
  P.cool-=dt;P.inv-=dt;P.trapHit-=dt;P.calm+=dt;if(P.calm>5&&P.hp<P.maxhp*.5&&!S.dying)P.hp=Math.min(P.maxhp*.5,P.hp+5*dt);
@@ -818,7 +818,7 @@ function update(dt){
    if(solidP(b.x,b.y)){b.dead=true;burst(b.x-b.vx*.01,b.y-b.vy*.01,b.col,5,180,.3,2);LT.push({x:b.x,y:b.y,r:70,a:.6,col:b.col,life:.08,max:.08});break}
    for(const br of BAR){if(br.alive&&!br.fuse&&Math.hypot(br.x-b.x,br.y-b.y)<br.r+3){br.fuse=.06;b.dead=true;break}}
    if(b.dead)break;
-   for(const e of E){if(e.dead||(b.hit&&b.hit.has(e)))continue;const ex=e.x-b.x,ey=e.y-b.y,rr2=e.r+4;if(ex*ex+ey*ey<rr2*rr2){
+   for(const e of E){if(e.dead||(b.hit&&b.hit.has(e)))continue;const ex=e.x-b.x,ey=e.y-b.y,rr2=e.r*1.25+5;if(ex*ex+ey*ey<rr2*rr2){
     e.hp-=b.dmg;e.flash=.07;const v=Math.hypot(b.vx,b.vy),kb=e.type==='brute'||e.type==='matriarch'?40:150;e.kx+=b.vx/v*kb;e.ky+=b.vy/v*kb;
     burst(b.x,b.y,e.col,4,160,.35,2.5,'blob');sfx('hit');if(e.spawn>0)e.spawn=0;
     if(e.hp<=0)killEnemy(e);
@@ -858,7 +858,7 @@ function update(dt){
  for(const r of RINGS)r.life-=dt;RINGS=RINGS.filter(r=>r.life>0);
  VENTS.forEach(v=>v.pulse=Math.max(0,v.pulse-dt*1.5));
  DOORS.forEach(d=>{d.ot=Math.max(0,d.ot-dt*2);d.drop=Math.max(0,(d.drop||0)-dt*1.6)});
- S.trauma=Math.max(0,S.trauma-dt*1.7);
+ S.trauma=Math.max(0,S.trauma-dt*2.4);
 }
 
 /* ---- side-profile gun models: used for wall holograms and the HUD ---- */
@@ -1551,11 +1551,13 @@ const PKCOL=k=>k.k==='pow'?POW[k.p].col:{hp:'#ff4d5a',ammo:'#ffd23d',stim:'#3ee8
 function render(now){
  const t=now/1000;
  if(mode==='title'){cam.x=21*T+Math.cos(t*.09)*8*T;cam.y=14*T+Math.sin(t*.09)*5*T}
- else{const tx=P.x+Math.cos(P.ang)*30,ty=P.y+Math.sin(P.ang)*30,k=1-Math.exp(-(now-(render.last||now))/1000*11);cam.x+=(tx-cam.x)*k;cam.y+=(ty-cam.y)*k}
+ else{// smooth follow: the look-ahead eases toward the aim, and the camera trails the player on a soft spring
+  const fdt=Math.min(.05,(now-(render.last||now))/1000),la=1-Math.exp(-fdt*3.5);cam.lx=(cam.lx||0)+(Math.cos(P.ang)*34-(cam.lx||0))*la;cam.ly=(cam.ly||0)+(Math.sin(P.ang)*34-(cam.ly||0))*la;
+  const tx=P.x+cam.lx,ty=P.y+cam.ly,k=1-Math.exp(-fdt*7.5);cam.x+=(tx-cam.x)*k;cam.y+=(ty-cam.y)*k}
  if(window.__camT){cam.x=__camT.x;cam.y=__camT.y}
  perfTick(now);render.last=now;
  const zs=zoneOn.join()+(mode==='title');if(zs!==lastZones){lastZones=zs;bakeFloor();refreshTrims()}
- const tr=S.trauma*S.trauma,sx=(Math.random()*2-1)*tr*.3,sy=(Math.random()*2-1)*tr*.3,cx=cam.x*U,cz=cam.y*U;
+ const tr=S.trauma*S.trauma,sx=(Math.sin(now*.047)+Math.sin(now*.083)*.5)*tr*.2,sy=(Math.sin(now*.061+1)+Math.sin(now*.097)*.5)*tr*.2,cx=cam.x*U,cz=cam.y*U;
  CAM.position.set(cx+sx,Math.sin(PITCH)*CAMD+sy,cz+Math.cos(PITCH)*CAMD);CAM.lookAt(cx+sx*.5,0,cz);
  SUN.position.set(cx-5,13,cz+3);SUN.target.position.set(cx,0,cz-1);
  const play=mode==='play'&&!S.dying;
