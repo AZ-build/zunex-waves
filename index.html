@@ -759,15 +759,16 @@ function update(dt){
  if(S.dying){S.dying-=dt;if(S.dying<=0){gameOver();return}}
  const lv=stickVec(Ls);let mx=lv.x,my=lv.y;
  if(!touchMode||Ls.id===null){const kx=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0),ky=(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0);if(kx||ky){const l=Math.hypot(kx,ky);mx=kx/l;my=ky/l}}
- if(mx||my){const m0=Math.hypot(mx,my),wy=my/TILT,l=Math.hypot(mx,wy);mx=mx/l*m0;my=wy/l*m0}
- const mm=Math.hypot(mx,my),spd=P.spd*(pw.stim>0?1.45:1);P.moving=mm;
- if(!S.dying&&mm>0){P.x+=mx*spd*dt;P.y+=my*spd*dt;collide(P);P.step+=dt*spd*mm*.055;const md=Math.atan2(my,mx);P.mdir=P.mdir===undefined?md:P.mdir+angDiff(P.mdir,md)*Math.min(1,dt*30);
+ if(mx||my){const m0=Math.hypot(mx,my),d=scr2dir(mx,my);mx=d[0]*m0;my=d[1]*m0}
+ // short acceleration ramp (~60ms) so starts and turns are snappy but not twitchy
+ const spd=P.spd*(pw.stim>0?1.45:1),acc=Math.min(1,dt*(mx||my?17:22));P.vx=(P.vx||0)+(mx*spd-(P.vx||0))*acc;P.vy=(P.vy||0)+(my*spd-(P.vy||0))*acc;if(S.dying)P.vx=P.vy=0;
+ mx=P.vx/spd;my=P.vy/spd;const mm=Math.min(1,Math.hypot(mx,my));P.moving=mm;
+ if(!S.dying&&mm>.01){P.x+=P.vx*dt;P.y+=P.vy*dt;collide(P);P.step+=dt*spd*mm*.055;const md=Math.atan2(my,mx);P.mdir=P.mdir===undefined?md:P.mdir+angDiff(P.mdir,md)*Math.min(1,dt*20);
   const sp2=Math.floor(P.step/Math.PI);if(sp2!==P.lastStep){P.lastStep=sp2;if(mm>.3)burst(P.x-Math.cos(P.mdir)*8,P.y-Math.sin(P.mdir)*8,'#9fb4d0',2,30,.4,2.5,'dust')}}
  if(pw.stim>0&&mm>.2){S.ghostT-=dt;if(S.ghostT<=0){S.ghostT=.035;PT.push({x:P.x,y:P.y,vx:0,vy:0,life:.28,max:.28,size:14,col:'#3ee8ff',kind:'ghost'})}}
  let firing=false;const rv=stickVec(Rs);
- if(touchMode){if(Rs.id!==null&&rv.m>.2){P.ang=Math.atan2(rv.y/TILT,rv.x);firing=rv.m>.25;if(SET.aim){let best=null,bs=.24;for(const e of E){if(e.dead||e.spawn>0)continue;const dx=e.x-P.x,dy=e.y-P.y,d=Math.hypot(dx,dy);if(d>620)continue;const ad=Math.abs(angDiff(P.ang,Math.atan2(dy,dx))),sc=ad+d/620*.08;if(ad<.24&&sc<bs){bs=sc;best=e}}if(best)P.ang+=angDiff(P.ang,Math.atan2(best.y-P.y,best.x-P.x))*Math.min(1,dt*18)}}else if(mm>.3){P.ang+=angDiff(P.ang,Math.atan2(my,mx))*Math.min(1,dt*25)}}
+ if(touchMode){if(Rs.id!==null&&rv.m>.2){const ad=scr2dir(rv.x,rv.y);P.ang=Math.atan2(ad[1],ad[0]);firing=rv.m>.25;if(SET.aim){let best=null,bs=.12;for(const e of E){if(e.dead||e.spawn>0)continue;const dx=e.x-P.x,dy=e.y-P.y,d=Math.hypot(dx,dy);if(d>620)continue;const ad=Math.abs(angDiff(P.ang,Math.atan2(dy,dx))),sc=ad+d/620*.08;if(ad<.12&&sc<bs&&los(P.x,P.y,e.x,e.y)){bs=sc;best=e}}if(best)P.ang+=angDiff(P.ang,Math.atan2(best.y-P.y,best.x-P.x))*.5}}else if(mm>.3){P.ang+=angDiff(P.ang,Math.atan2(my,mx))*Math.min(1,dt*25)}}
  else{const g=groundAt(mouse.x,mouse.y);P.ang=Math.atan2(g[1]-P.y,g[0]-P.x);firing=mouse.down}
- if(touchMode&&firing){let bt=null,ba=.28;for(const e of E){if(e.dead||e.spawn>0)continue;const d=Math.hypot(e.x-P.x,e.y-P.y);if(d>520)continue;const a=Math.abs(angDiff(P.ang,Math.atan2(e.y-P.y,e.x-P.x)));if(a<ba&&los(P.x,P.y,e.x,e.y)){ba=a;bt=e}}if(bt)P.ang+=angDiff(P.ang,Math.atan2(bt.y-P.y,bt.x-P.x))*.6}
  P.cool-=dt;P.inv-=dt;P.trapHit-=dt;P.calm+=dt;if(P.calm>5&&P.hp<P.maxhp*.5&&!S.dying)P.hp=Math.min(P.maxhp*.5,P.hp+5*dt);
  P.recoil=Math.max(0,P.recoil-dt*8);
  if(P.reload>0){P.reload-=dt;if(P.reload<=0){P.reload=0;const g=curGun(),st=gs(g),n=Math.min(st.mag-g.mag,g.res);g.mag+=n;g.res-=n}}
@@ -1178,6 +1179,7 @@ function makeGun(id,holo){
 
 /* ---- the marine ---- */
 const PL={};
+const LASERT=canvasTex(128,4,(c,w,h)=>{const g=c.createLinearGradient(0,0,w,0);g.addColorStop(0,'rgba(255,255,255,0)');g.addColorStop(.08,'rgba(255,255,255,1)');g.addColorStop(1,'rgba(255,255,255,0)');c.fillStyle=g;c.fillRect(0,0,w,h)});
 function buildPlayer3D(){
  if(PL.root)disp(PL.root);
  const root=new THREE.Group(),white=LAM(0xe9eef6),grey=LAM(0x9aa6bc),dark=LAM(0x2b3348),orange=BAS(0xff9a3d),cyan=BAS(0x3ee8ff);
@@ -1199,10 +1201,13 @@ function buildPlayer3D(){
  PL.armL=mesh(new THREE.CapsuleGeometry(.05,.18,4,6),grey,0,0,0,1,1,1,up);PL.armR=mesh(new THREE.CapsuleGeometry(.05,.18,4,6),grey,0,0,0,1,1,1,up);
  PL.shield=mesh(new THREE.TorusGeometry(.62,.025,4,6),ADD(0x5ab8ff,{opacity:.8}),0,.5,0,1,1,1,root);PL.shield.rotation.x=Math.PI/2;
  // health gauge ring at the marine's feet: the arc empties as health drops, green -> amber -> red, pulses when critical
+ // ammo arc just outside the health ring, and a faint aim laser
+ {const ag=new THREE.RingGeometry(.9,1,64,1,Math.PI/2,Math.PI*2);ag.rotateX(-Math.PI/2);PL.ammo=mesh(ag,ADD(0xffc25a,{opacity:.7}),0,.024,0,.68,1,.68,root);PL.ammoN=ag.index.count}
+ {const lg=new THREE.PlaneGeometry(1,1);lg.rotateX(-Math.PI/2);lg.translate(.5,0,0);PL.laser=new THREE.Mesh(lg,ADD(0xffffff,{map:LASERT,opacity:.32,side:THREE.DoubleSide}));PL.laser.position.y=.46;PL.laser.scale.set(4.2,1,.035);PL.laser.renderOrder=6;root.add(PL.laser)}
  PL.ringBg=mesh(GEO.ring,ADD(0xffffff,{opacity:.1}),0,.018,0,.55,1,.55,root);
  {const rg=new THREE.RingGeometry(.78,1,72,1,Math.PI/2,Math.PI*2);rg.rotateX(-Math.PI/2);PL.ring=mesh(rg,ADD(0x5aff9a,{opacity:.75}),0,.022,0,.55,1,.55,root);PL.ringN=rg.index.count}
  PL.xray=mesh(new THREE.CapsuleGeometry(.2,.5,4,8),BAS(0x3ee8ff,{transparent:true,opacity:.45,depthTest:false}),0,.5,0,1,1,1,root);PL.xray.renderOrder=20;
- shadowy(root,true,false);PL.shield.castShadow=PL.ringBg.castShadow=PL.ring.castShadow=PL.xray.castShadow=false;
+ shadowy(root,true,false);PL.shield.castShadow=PL.ammo.castShadow=PL.laser.castShadow=PL.ringBg.castShadow=PL.ring.castShadow=PL.xray.castShadow=false;
  root.scale.setScalar(1.22);PL.root=root;PL.gunId=null;SC.add(root);
 }
 function setArm(arm,ax,ay,az,bx,by,bz){arm.position.set((ax+bx)/2,(ay+by)/2,(az+bz)/2);_v.set(bx-ax,by-ay,bz-az);const L=_v.length();arm.quaternion.setFromUnitVectors(UPV,_v.normalize());arm.scale.set(1,L/.28,1)}
@@ -1223,6 +1228,10 @@ function updatePlayer3D(t){
  PL.ring.material.color.set(crit?'#ff2d4d':hp<.6?'#ffc23d':'#4dff8a');const pz=crit?.5+.5*Math.sin(t*10):0;
  PL.ring.material.opacity=crit?.6+.4*pz:.75;PL.ring.scale.setScalar(.55+pz*.06);PL.ringBg.material.color.set(crit?'#ff2d4d':'#ffffff');PL.ringBg.material.opacity=crit?.18+.15*pz:.1;
  if(crit&&mode==='play')gp(P.x,P.y,.05,1.6+pz*.6,'#ff2d4d',.25+.25*pz);
+ {const mf=g.mag/st.mag,low=g.mag<=Math.ceil(st.mag*.25),bl=Math.floor(t*6)%2;let f=mf,col=st.col,op=.7;
+  if(P.reload>0){f=1-P.reload/P.reloadMax;col='#e8f6ff';op=.55}else if(g.mag===0){f=1;col='#ff2d4d';op=bl?.8:.25}else if(low){col='#ffb02e';op=bl?.95:.45}
+  PL.ammo.geometry.setDrawRange(0,Math.ceil(PL.ammoN*Math.max(0,Math.min(1,f))/6)*6);PL.ammo.material.color.set(col);PL.ammo.material.opacity=op}
+ PL.laser.rotation.y=-P.ang;PL.laser.material.color.set(S.pw.over>0?'#ff6a5a':st.col);PL.laser.material.opacity=touchMode?(Rs.id!==null?.4:.14):.22;
  const tx=Math.floor(P.x/T),hid=[1,2].some(d=>{const ty=Math.floor(P.y/T)+d;return ty<MH&&(grid[ty*MW+tx]===0||grid[ty*MW+tx]===3)})&&((P.y/T)%1>.35||grid[(Math.floor(P.y/T)+1)*MW+tx]===0);
  PL.xray.visible=hid;
 }
@@ -1554,6 +1563,8 @@ const FXO={};function fxOp(id,v){v=Math.round(Math.max(0,Math.min(1,v))*25)/25;i
 function on3DNewGame(){ZX.clear();FIXED.length=0;buildWorld3D();setupFixed();buildPlayer3D();clearDecals();for(const m of PKM.values())SC.remove(m);PKM.clear();prewarm();for(const m of MNM.values())disp(m);MNM.clear();lastZones=''}
 let lastZones="";let CAMD=11.2;window.__setCamd=v=>{CAMD=v};
 function w3s(x,y,h){_v.set(x*U,h,y*U).project(CAM);return[(_v.x+1)/2*W,(1-_v.y)/2*H,_v.z]}
+// screen-space direction from the marine -> true ground direction under the tilted perspective camera
+function scr2dir(dx,dy){const p=w3s(P.x,P.y,.5),l=Math.hypot(dx,dy)||1,g=groundAt(p[0]+dx/l*90,p[1]+dy/l*90),x=g[0]-P.x,y=g[1]-P.y,m=Math.hypot(x,y)||1;return[x/m,y/m]}
 function groundAt(sx,sy){_v.set(sx/W*2-1,-(sy/H)*2+1,.5).unproject(CAM).sub(CAM.position).normalize();const k=(.5-CAM.position.y)/_v.y;return[(CAM.position.x+_v.x*k)*T,(CAM.position.z+_v.z*k)*T]}
 const near3=(x,y,m)=>Math.abs(x-cam.x)<(11+m)*T&&y-cam.y<(8+m)*T&&cam.y-y<(10+m)*T;
 const PKCOL=k=>k.k==='pow'?POW[k.p].col:{hp:'#ff4d5a',ammo:'#ffd23d',stim:'#3ee8ff',mines:'#ff9a3d'}[k.k];
@@ -1623,6 +1634,10 @@ function render(now){
  if(mode==='play')DOORS.forEach(d=>{if(d.open||(!zoneOn[d.z[0]]&&!zoneOn[d.z[1]]))return;const[sx,sy,sz]=w3s(d.cx,d.cy,WALLH+.35);if(sz>1||sx<-40||sx>W+40||sy<-40||sy>H+40)return;const tgt=zoneOn[d.z[0]]?d.z[1]:d.z[0],col=ZONES[tgt].col;
   ctx.fillStyle='rgba(2,3,10,.8)';ctx.beginPath();ctx.arc(sx,sy-8,12,0,TAU);ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(sx,sy-10,4,Math.PI,0);ctx.stroke();ctx.fillStyle=col;ctx.fillRect(sx-6,sy-9,12,8);
   ctx.fillStyle='rgba(2,3,10,.85)';rr(ctx,sx-27,sy+7,54,19,6);ctx.fill();ctx.fillStyle='#ffd447';ctx.font=`700 13px ${FONT}`;ctx.fillText('◆'+d.cost,sx,sy+17)});
+ // ammo callout under the marine: only when it matters
+ if(mode==='play'&&!S.dying){const g=curGun(),st=gs(g),low=g.mag<=Math.ceil(st.mag*.25),bl=Math.floor(t*5)%2;let txt='',col='';
+  if(P.reload>0){txt='RELOADING';col='#bfe9ff'}else if(g.mag===0&&g.res===0){txt='NO AMMO';col='#ff4d6a'}else if(low&&g.mag>0){txt='LOW AMMO';col='#ffb02e'}
+  if(txt&&(P.reload>0||bl||g.mag===0)){const[sx,sy]=w3s(P.x,P.y,0);ctx.font=`700 11px ${FONT}`;ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,.6)';ctx.strokeText(txt,sx,sy+30);ctx.fillStyle=col;ctx.fillText(txt,sx,sy+30)}}
  TX.forEach(p=>{const[sx,sy]=w3s(p.x,p.y,1.1);ctx.globalAlpha=Math.min(1,p.life*2);ctx.font=`700 15px ${FONT}`;ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,.6)';ctx.strokeText(p.t,sx,sy);ctx.fillStyle=p.col;ctx.fillText(p.t,sx,sy)});ctx.globalAlpha=1;
  // full-screen tints are CSS layers (composited by the browser for free) instead of canvas gradients
  const low=mode==='play'&&P.hp<P.maxhp*.3?(.45+.25*Math.sin(t*6)):0;
