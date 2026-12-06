@@ -586,6 +586,10 @@ window.addEventListener('keyup',e=>{keys[e.code]=false});
 document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&mode==='play')setPause(true)});
 window.addEventListener('resize',resize);
+// phones report the new size late after rotating: re-check a few times, and every frame below
+const reSz=()=>{[60,250,600,1200].forEach(t=>setTimeout(resize,t))};
+window.addEventListener('orientationchange',reSz);if(window.visualViewport)visualViewport.addEventListener('resize',reSz);
+if(screen.orientation&&screen.orientation.addEventListener)screen.orientation.addEventListener('change',reSz);
 
 /* ---------------- UPDATE ---------------- */
 function update(dt){
@@ -804,14 +808,19 @@ function drawHUD(t){
 
 /* ================= 3D ENGINE (Three.js) =================
    World logic stays in pixels (T px = 1 tile). 3D space: X = x/T, Z = y/T, Y = height in tiles. */
-const U=1/T,WALLH=1.05,PITCH=56*Math.PI/180;
+const U=1/T,WALLH=1.05,PITCH=63*Math.PI/180;window.__R3=null;
 const gcv=$('g');
 const R3=new THREE.WebGLRenderer({canvas:gcv,antialias:true,powerPreference:'high-performance'});
+window.__R3=R3;
+// if the phone runs low on graphics memory and drops the 3D view, reload cleanly instead of freezing on a black screen
+gcv.addEventListener('webglcontextlost',e=>{e.preventDefault();try{if(mode==='play')setPause(true)}catch(_){}});gcv.addEventListener('webglcontextrestored',()=>location.reload());
 R3.shadowMap.enabled=true;R3.shadowMap.type=THREE.PCFShadowMap;
 const SC=new THREE.Scene();SC.background=new THREE.Color(0x02030a);SC.fog=new THREE.Fog(0x02030a,15,30);
 const CAM=new THREE.PerspectiveCamera(36,1,.5,70);
 const GEO={box:new THREE.BoxGeometry(1,1,1),sph:new THREE.SphereGeometry(1,14,10),sphL:new THREE.SphereGeometry(1,8,6),cyl:new THREE.CylinderGeometry(1,1,1,14),seg:new THREE.CylinderGeometry(.62,1,1,7),cone:new THREE.ConeGeometry(1,1,5),cone4:new THREE.ConeGeometry(1,1,4),ring:new THREE.RingGeometry(.86,1,40),plane:new THREE.PlaneGeometry(1,1),torus:new THREE.TorusGeometry(1,.06,6,32)};
 GEO.ring.rotateX(-Math.PI/2);GEO.plane.rotateX(-Math.PI/2);
+// free GPU memory for meshes we throw away (shared GEO shapes are kept)
+function disp(o){if(!o)return;const sh=new Set(Object.values(GEO));o.traverse(n=>{if(n.isInstancedMesh)n.dispose();if(n.geometry&&!sh.has(n.geometry))n.geometry.dispose();if(n.material)[].concat(n.material).forEach(m=>m.dispose())});if(o.parent)o.parent.remove(o)}
 const LAM=(c,o)=>new THREE.MeshLambertMaterial(Object.assign({color:c},o||{}));
 const BAS=(c,o)=>new THREE.MeshBasicMaterial(Object.assign({color:c},o||{}));
 const ADD=(c,o)=>BAS(c,Object.assign({transparent:true,blending:THREE.AdditiveBlending,depthWrite:false},o||{}));
@@ -888,7 +897,7 @@ const HAZT=canvasTex(64,64,(c,w,h)=>{c.fillStyle='#ff9a3d';c.fillRect(0,0,w,h);c
 const WALL_MATS=[LAM(0xffffff,{map:WALLSIDE}),LAM(0xffffff,{map:WALLSIDE}),LAM(0xffffff,{map:WALLTOP}),LAM(0x111111),LAM(0xffffff,{map:WALLSIDE}),LAM(0xffffff,{map:WALLSIDE})];
 let WALLS=null,TRIMM=null,TRIM_LIST=[];
 function buildWorld3D(){
- if(WALLS){SC.remove(WALLS);SC.remove(TRIMM)}
+ if(WALLS){disp(WALLS);disp(TRIMM)}
  const isW=(x,y)=>x<0||y<0||x>=MW||y>=MH||grid[y*MW+x]===0;
  const list=[];for(let ty=-1;ty<=MH;ty++)for(let tx=-1;tx<=MW;tx++)if(isW(tx,ty))list.push([tx,ty]);
  WALLS=new THREE.InstancedMesh(new THREE.BoxGeometry(1,WALLH,1),WALL_MATS,list.length);WALLS.castShadow=true;WALLS.receiveShadow=true;
@@ -914,7 +923,7 @@ function refreshTrims(){
 let PROPS3=[];const PROPG=new THREE.Group();SC.add(PROPG);
 const PLANTS=IM(GEO.cone,LAM(0xffffff),200,false);
 function buildProps3D(){
- PROPG.clear();PROPS3=[];let pc=0;imBegin(PLANTS);
+ [...PROPG.children].forEach(disp);PROPS3=[];let pc=0;imBegin(PLANTS);
  const dark=LAM(0x2a3248),mid=LAM(0x48557a),light=LAM(0x8c9abf);
  PROPS.forEach(p=>{const[tx,ty,tw,th,k]=p,g=new THREE.Group();g.position.set(tx+tw/2,0,ty+th/2);const o={k,g,anim:[]};
   if(k==='pod'){mesh(GEO.box,dark,0,.12,0,.9,.24,th-.1,g);mesh(GEO.box,mid,0,.26,0,.8,.06,th-.2,g);
@@ -966,7 +975,7 @@ function symbolMesh(kind,col){const s=new THREE.Shape(),m=BAS(col);
  return new THREE.Mesh(new THREE.ExtrudeGeometry(s,{depth:.06,bevelEnabled:false}),m)}
 const STLINK=new Map();
 function buildStatic3D(){
- [...DOOR3,...ST3,...TR3,...PAD3,...BAR3].forEach(o=>SC.remove(o.g));DOOR3=[];ST3=[];TR3=[];PAD3=[];BAR3=[];
+ [...DOOR3,...ST3,...TR3,...PAD3,...BAR3].forEach(o=>{disp(o.g);if(o.fld)disp(o.fld)});DOOR3=[];ST3=[];TR3=[];PAD3=[];BAR3=[];
  DOORS.forEach(d=>{const[x,y,w,h]=d.r,g=new THREE.Group();g.position.set(x+w/2,0,y+h/2);
   const field=mesh(GEO.box,ADD(0xffffff,{map:HEXT,opacity:.55}),0,WALLH/2,0,w-.06,WALLH,h-.06,g);HEXT.repeat.set(1.2,1);
   const core=mesh(GEO.box,BAS(0x0a0e1c,{transparent:true,opacity:.6}),0,WALLH/2,0,w-.2,WALLH-.04,h-.2,g);
@@ -1001,7 +1010,7 @@ function makeGun(id,holo){
 /* ---- the marine ---- */
 const PL={};
 function buildPlayer3D(){
- if(PL.root)SC.remove(PL.root);
+ if(PL.root)disp(PL.root);
  const root=new THREE.Group(),white=LAM(0xe9eef6),grey=LAM(0x9aa6bc),dark=LAM(0x2b3348),orange=BAS(0xff9a3d),cyan=BAS(0x3ee8ff);
  PL.white=white;PL.grey=grey;
  const legs=new THREE.Group();root.add(legs);PL.legs=legs;PL.leg=[];
@@ -1028,7 +1037,7 @@ function buildPlayer3D(){
 function setArm(arm,ax,ay,az,bx,by,bz){arm.position.set((ax+bx)/2,(ay+by)/2,(az+bz)/2);_v.set(bx-ax,by-ay,bz-az);const L=_v.length();arm.quaternion.setFromUnitVectors(UPV,_v.normalize());arm.scale.set(1,L/.28,1)}
 function updatePlayer3D(t){
  const r=PL.root,vis=mode==='play'&&!(S.dying&&S.dying<1.3);r.visible=vis;if(!vis)return;
- const g=curGun(),st=gs(g);if(PL.gunId!==g.id){PL.gunMount.clear();PL.gunMount.add(makeGun(g.id));PL.gunId=g.id}
+ const g=curGun(),st=gs(g);if(PL.gunId!==g.id){[...PL.gunMount.children].forEach(disp);PL.gunMount.add(makeGun(g.id));PL.gunId=g.id}
  r.position.set(P.x*U,0,P.y*U);
  const mv=Math.min(1,P.moving),ph=P.step,md=P.mdir!==undefined?P.mdir:P.ang;
  PL.legs.rotation.y=-md;PL.leg[0].rotation.z=Math.sin(ph)*.7*mv;PL.leg[1].rotation.z=-Math.sin(ph)*.7*mv;
@@ -1112,7 +1121,7 @@ function makePickup(k){const g=new THREE.Group(),it=new THREE.Group();g.add(it);
  shadowy(it,true,false);SC.add(g);return g}
 const PKM=new Map(),MNM=new Map();
 function makeMine(){const g=new THREE.Group();mesh(GEO.cyl,LAM(0x2a2f3e),0,.04,0,.2,.08,.2,g);mesh(GEO.torus,BAS(0xff9a3d),0,.08,0,.2,.2,.2,g).rotation.x=Math.PI/2;g.userData.dot=mesh(GEO.cyl,BAS(0xff3d3d),0,.09,0,.05,.02,.05,g);g.userData.ring=mesh(GEO.ring,ADD(0xff3d3d,{opacity:.25}),0,.02,0,.55,1,.55,g);shadowy(g,true,false);SC.add(g);return g}
-function syncPool(map,list,make,update){const seen=new Set();for(const o of list){let m=map.get(o);if(!m){m=make(o);map.set(o,m)}seen.add(o);update(o,m)}for(const[o,m]of map)if(!seen.has(o)){SC.remove(m);map.delete(o)}}
+function syncPool(map,list,make,update){const seen=new Set();for(const o of list){let m=map.get(o);if(!m){m=make(o);map.set(o,m)}seen.add(o);update(o,m)}for(const[o,m]of map)if(!seen.has(o)){disp(m);map.delete(o)}}
 
 /* ---- bullets, acid, shockwaves ---- */
 const BUL=IM(GEO.box,BAS(0xffffff,{transparent:true,blending:THREE.AdditiveBlending,depthWrite:false}),400,false);
@@ -1121,7 +1130,7 @@ const RINGP=[0,1,2,3,4,5].map(()=>{const m=mesh(GEO.ring,ADD(0xffd9a0,{opacity:0
 /* ---- frame ---- */
 const FIXL=[0,1,2,3].map(()=>{const l=new THREE.PointLight(0xffffff,0,6,1.5);SC.add(l);return l});
 function setupFixed(){FIXL.forEach((l,i)=>{const f=FIXED[i];l.userData.f=f||null;if(!f){l.intensity=0;return}l.position.set(f[0],f[1],f[2]);l.color.set(f[3]);l.distance=f[5]})}
-function on3DNewGame(){FIXED.length=0;buildWorld3D();setupFixed();buildPlayer3D();clearDecals();for(const m of PKM.values())SC.remove(m);PKM.clear();for(const m of MNM.values())SC.remove(m);MNM.clear();lastZones=''}
+function on3DNewGame(){FIXED.length=0;buildWorld3D();setupFixed();buildPlayer3D();clearDecals();for(const m of PKM.values())disp(m);PKM.clear();for(const m of MNM.values())disp(m);MNM.clear();lastZones=''}
 let lastZones="";let CAMD=11.2;window.__setCamd=v=>{CAMD=v};
 function w3s(x,y,h){_v.set(x*U,h,y*U).project(CAM);return[(_v.x+1)/2*W,(1-_v.y)/2*H,_v.z]}
 function groundAt(sx,sy){_v.set(sx/W*2-1,-(sy/H)*2+1,.5).unproject(CAM).sub(CAM.position).normalize();const k=(.5-CAM.position.y)/_v.y;return[(CAM.position.x+_v.x*k)*T,(CAM.position.z+_v.z*k)*T]}
@@ -1208,7 +1217,7 @@ function resize3D(){R3.setPixelRatio(Math.min(window.devicePixelRatio||1,QPR[QL]
 /* ---------------- FLOW ---------------- */
 function bestWave(){try{return+(localStorage.getItem('zunex-best')||localStorage.getItem('sporelight-best'))||0}catch(e){return 0}}
 function showBest(){const b=bestWave();$('best').textContent=b?'Best run: wave '+b:''}
-function startGame(){initAudio();newGame();mode='play';paused=false;$('title').classList.add('hide');$('over').classList.add('hide');$('pause').classList.add('hide');try{document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen().catch(()=>{})}catch(e){}}
+function startGame(){initAudio();newGame();mode='play';paused=false;$('title').classList.add('hide');$('over').classList.add('hide');$('pause').classList.add('hide');try{document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen().catch(()=>{})}catch(e){}try{screen.orientation.lock('landscape').catch(()=>{})}catch(e){}}
 function setPause(v){if(mode!=='play')return;paused=v;$('pause').classList.toggle('hide',!v);if(v){Ls.id=Rs.id=null;mouse.down=false;$('pinfo').textContent=`Wave ${S.wave} · ${S.kills} kills · ◆${fmt(S.credits)}`}}
 function gameOver(){
  mode='over';const w=Math.max(0,S.wave-1),best=bestWave();if(w>best){try{localStorage.setItem('zunex-best',w)}catch(e){}}
@@ -1225,6 +1234,7 @@ $('mute').onclick=()=>{muted=!muted;if(MG)MG.gain.value=muted?0:.5;$('mute').tex
 let last=performance.now();
 function frame(now){
  requestAnimationFrame(frame);
+ if(window.innerWidth!==W||window.innerHeight!==H)resize();
  const dt=Math.min(.033,(now-last)/1000);last=now;
  if(mode==='play'&&!paused){if(S.stop>0)S.stop-=dt;else update(S.dying?dt*.35:dt)}
  render(now);
