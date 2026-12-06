@@ -768,7 +768,8 @@ function update(dt){
  let firing=false;const rv=stickVec(Rs);
  if(touchMode){if(Rs.id!==null&&rv.m>.2){const ad=scr2dir(rv.x,rv.y);P.ang=Math.atan2(ad[1],ad[0]);firing=rv.m>.25;if(SET.aim){let best=null,bs=.12;for(const e of E){if(e.dead||e.spawn>0)continue;const dx=e.x-P.x,dy=e.y-P.y,d=Math.hypot(dx,dy);if(d>620)continue;const ad=Math.abs(angDiff(P.ang,Math.atan2(dy,dx))),sc=ad+d/620*.08;if(ad<.12&&sc<bs&&los(P.x,P.y,e.x,e.y)){bs=sc;best=e}}if(best)P.ang+=angDiff(P.ang,Math.atan2(best.y-P.y,best.x-P.x))*.5}}else if(mm>.3){P.ang+=angDiff(P.ang,Math.atan2(my,mx))*Math.min(1,dt*25)}}
  else{const g=groundAt(mouse.x,mouse.y);P.ang=Math.atan2(g[1]-P.y,g[0]-P.x);firing=mouse.down}
- P.cool-=dt;P.inv-=dt;P.trapHit-=dt;P.calm+=dt;if(P.calm>5&&P.hp<P.maxhp*.5&&!S.dying)P.hp=Math.min(P.maxhp*.5,P.hp+5*dt);
+ P.cool-=dt;P.inv-=dt;P.trapHit-=dt;P.calm+=dt;// regen: after 4s without damage, quick back to 60%, then a slow trickle to full (pickups still matter mid-fight)
+ P.regen=0;if(P.calm>4&&P.hp<P.maxhp&&!S.dying){const r=P.hp<P.maxhp*.6?6:1.5;P.hp=Math.min(P.maxhp,P.hp+r*dt);P.regen=r}
  P.recoil=Math.max(0,P.recoil-dt*8);
  if(P.reload>0){P.reload-=dt;if(P.reload<=0){P.reload=0;const g=curGun(),st=gs(g),n=Math.min(st.mag-g.mag,g.res);g.mag+=n;g.res-=n}}
  if(firing&&!S.dying)fire();
@@ -1227,6 +1228,7 @@ function updatePlayer3D(t){
  PL.ring.material.color.set(crit?'#ff2d4d':hp<.6?'#ffc23d':'#4dff8a');const pz=crit?.5+.5*Math.sin(t*10):0;
  PL.ring.material.opacity=crit?.6+.4*pz:.75;PL.ring.scale.setScalar(.55+pz*.06);PL.ringBg.material.color.set(crit?'#ff2d4d':'#ffffff');PL.ringBg.material.opacity=crit?.18+.15*pz:.1;
  if(crit&&mode==='play')gp(P.x,P.y,.05,1.6+pz*.6,'#ff2d4d',.25+.25*pz);
+ if(P.regen&&mode==='play'){const a=t*2.2,rr=.55*T/U*U;for(let i=0;i<3;i++){const b=a+i*TAU/3;gp(P.x+Math.cos(b)*26,P.y+Math.sin(b)*26*.9,.06+.04*Math.sin(t*6+i),.35,'#7dffb0',.55)}if(!crit)PL.ring.material.opacity=.75+.2*Math.sin(t*5)}
  {const mf=g.mag/st.mag,low=g.mag<=Math.ceil(st.mag*.25),bl=Math.floor(t*6)%2;let f=mf,col=st.col,op=.7;
   if(P.reload>0){f=1-P.reload/P.reloadMax;col='#e8f6ff';op=.55}else if(g.mag===0){f=1;col='#ff2d4d';op=bl?.8:.25}else if(low){col='#ffb02e';op=bl?.95:.45}
   PL.ammo.geometry.setDrawRange(0,Math.ceil(PL.ammoN*Math.max(0,Math.min(1,f))/6)*6);PL.ammo.material.color.set(col);PL.ammo.material.opacity=op}
