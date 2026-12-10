@@ -2086,6 +2086,11 @@ if('serviceWorker' in navigator&&location.protocol==='https:'&&/github\.io$/.tes
 window.__dbg={gameOver(){gameOver()},banner(a,b,c){banner(a,b,c,3)},get cam(){return cam},get zoom(){return zoom},killAll(){E.forEach(e=>killEnemy(e));E=E.filter(e=>!e.dead)},get S(){return S},get P(){return P},get E(){return E},get BAR(){return BAR},get PK(){return PK},startGame,spawnEnemy,interact,zoneOn,TRAPS,explode,fire,applyPower};
 }
 </script>
-<script src="https://az-build.github.io/playground/back.js" defer></script>
+<script>
+// Playground back link: load it only when this visit came from the Playground app (link param or referrer), and remember that for this tab only
+(function(){try{var q=new URLSearchParams(location.search).get('from'),r=document.referrer||'',k='zunex-from-pg';
+ if(q==='playground'||/az-build\.github\.io\/playground/.test(r))sessionStorage.setItem(k,'1');
+ if(sessionStorage.getItem(k)==='1'){var s=document.createElement('script');s.src='https://az-build.github.io/playground/back.js';s.defer=true;document.body.appendChild(s)}}catch(e){}})();
+</script>
 </body>
 </html>
